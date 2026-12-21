@@ -56,15 +56,15 @@ flowchart LR
 ### 1. Toy Model of Superposition (`saelab/superposition.py`)
 Given $m$ sparse nonnegative features $x \in \mathbb{R}_{\ge 0}^m$ with activation probability $1 - S$ and importance weights $I_i > 0$, a linear bottleneck $W \in \mathbb{R}^{d \times m}$ ($d < m$) compresses $x$ into $h = W x \in \mathbb{R}^d$ and reconstructs $\hat{x} = \mathrm{ReLU}(W^T h + b)$ by minimizing:
 
-$$
+```math
 \mathcal{L}_{\text{sup}}(W, b) = \mathbb{E}_x\left[\sum_{i=1}^{m} I_i (x_i - \hat{x}_i)^2\right]
-$$
+```
 
 Each feature's effective representational dimensionality follows Elhage et al. (2022):
 
-$$
+```math
 D_i = \frac{\lVert W_i \rVert_2^2}{\sum_{j=1}^{m} (\hat{W}_i^T W_j)^2}, \qquad \hat{W}_i = \frac{W_i}{\lVert W_i \rVert_2}
-$$
+```
 
 ### 2. Three Analytically Trained SAE Architectures (`saelab/sae.py`)
 
@@ -72,27 +72,27 @@ All three SAEs share a centered encoder-decoder parameterization with pre-bias $
 
 #### (a) L1-SAE (ReLU + L1 Penalty)
 
-$$
+```math
 z = \mathrm{ReLU}(a), \qquad \mathcal{L}_{\text{L1}} = \mathbb{E}\left[\lVert h - \hat{h} \rVert_2^2 + \lambda \lVert z \rVert_1\right]
-$$
+```
 
 #### (b) TopK-SAE (Hard $k$-Sparse Bottleneck — exact $L_0 = k$, zero L1 shrinkage bias)
 
-$$
+```math
 z = \mathrm{TopK}_k(a), \qquad \mathcal{L}_{\text{TopK}} = \mathbb{E}\left[\lVert h - \hat{h} \rVert_2^2\right]
-$$
+```
 
 #### (c) JumpReLU-SAE (Learnable Per-Latent Thresholds $\theta_j = e^{\log \theta_j}$ + Gaussian-Kernel STE)
 
-$$
+```math
 z = a \odot \mathbf{1}[a > \theta], \qquad \mathcal{L}_{\text{JumpReLU}} = \mathbb{E}\left[\lVert h - \hat{h} \rVert_2^2 + \lambda_0 \sum_{j=1}^{n} H(a_j - \theta_j)\right]
-$$
+```
 
 Differentiated via smooth Gaussian kernel $K_\varepsilon(u) = \frac{1}{\varepsilon\sqrt{2\pi}} \exp\left(-\frac{u^2}{2\varepsilon^2}\right)$ straight-through pseudo-derivatives:
 
-$$
+```math
 \frac{\partial \mathrm{JumpReLU}_\theta(a)}{\partial \theta} \approx -\theta \, K_\varepsilon(a - \theta), \qquad \frac{\partial H(a - \theta)}{\partial \theta} \approx -K_\varepsilon(a - \theta)
-$$
+```
 
 ### 3. Monosemanticity Purity, MMCS & Causal Activation Steering (`saelab/metrics.py`)
 
