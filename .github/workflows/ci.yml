@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    name: Python Tests, GradCheck & Browser JS Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install scientific dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy scipy matplotlib
+          pip install --no-deps -e .
+
+      - name: Run unit & integration test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify analytical SAE gradients (central finite differences)
+        run: python -m saelab gradcheck
+
+      - name: Validate zero-dependency browser JavaScript syntax
+        run: node --check app.js

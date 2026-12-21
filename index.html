@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mechinterp-sae-atlas · Superposition, Sparse Autoencoders &amp; Causal Steering Lab</title>
+  <meta name="description" content="Interactive mechanistic interpretability research atlas reproducing Toy Models of Superposition, L1/TopK/JumpReLU Sparse Autoencoders, and live causal activation steering." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="34" height="34">
+            <circle cx="18" cy="18" r="15" fill="none" stroke="#6366f1" stroke-width="1.5" stroke-dasharray="3 2" />
+            <polygon points="18,4 31,14 26,30 10,30 5,14" fill="rgba(99,102,241,0.18)" stroke="#38bdf8" stroke-width="1.5" />
+            <circle cx="18" cy="4" r="2.4" fill="#38bdf8" />
+            <circle cx="31" cy="14" r="2.4" fill="#34d399" />
+            <circle cx="26" cy="30" r="2.4" fill="#a78bfa" />
+            <circle cx="10" cy="30" r="2.4" fill="#f43f5e" />
+            <circle cx="5" cy="14" r="2.4" fill="#fbbf24" />
+            <circle cx="18" cy="18" r="2.2" fill="#e2e8f0" />
+          </svg>
+        </div>
+        <div>
+          <h1>mechinterp-sae-atlas</h1>
+          <p class="subtitle">Toy Models of Superposition · L1 / TopK / JumpReLU SAEs · Live Causal Activation Steering</p>
+        </div>
+      </div>
+
+      <div class="header-meta">
+        <span id="badge-gradcheck" class="pill pill-pass">GradCheck: verifying…</span>
+        <a class="pill pill-link" href="https://github.com/JoyceLeo326/mechinterp-sae-atlas" target="_blank" rel="noopener noreferrer">
+          GitHub · Jiarui Liu
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-shell">
+    <div id="load-error" class="error-banner hidden" role="alert"></div>
+
+    <!-- Top Telemetry KPI Ribbon -->
+    <section class="kpi-grid" aria-label="Measured Benchmark Telemetry">
+      <article class="kpi-card">
+        <span class="kpi-label">Monosemantic Recovery (MMCS)</span>
+        <strong id="kpi-mmcs" class="kpi-value">--</strong>
+        <span id="kpi-mmcs-sub" class="kpi-sub">Loading telemetry…</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Monosemanticity Purity Gain</span>
+        <strong id="kpi-purity" class="kpi-value">--</strong>
+        <span id="kpi-purity-sub" class="kpi-sub">Raw neurons vs. SAE latents</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Causal Steering Selectivity</span>
+        <strong id="kpi-selectivity" class="kpi-value">--</strong>
+        <span id="kpi-selectivity-sub" class="kpi-sub">Target shift / off-target bleed</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Superposition Compression</span>
+        <strong id="kpi-dims" class="kpi-value">24 → 8 → 48</strong>
+        <span id="kpi-dims-sub" class="kpi-sub">3× superposed residual stream</span>
+      </article>
+    </section>
+
+    <!-- Primary Tab Navigation -->
+    <nav class="tab-bar" role="tablist" aria-label="Research Modules">
+      <button id="tab-superposition" class="tab-btn active" role="tab" aria-selected="true" data-tab="superposition">
+        <span class="tab-index">01</span> Superposition Geometry Explorer
+      </button>
+      <button id="tab-pareto" class="tab-btn" role="tab" aria-selected="false" data-tab="pareto">
+        <span class="tab-index">02</span> SAE Architecture Pareto Lab
+      </button>
+      <button id="tab-steering" class="tab-btn" role="tab" aria-selected="false" data-tab="steering">
+        <span class="tab-index">03</span> Live Causal Steering Playground
+      </button>
+    </nav>
+
+    <!-- TAB 1: SUPERPOSITION GEOMETRY EXPLORER -->
+    <section id="panel-superposition" class="tab-panel active" role="tabpanel" aria-labelledby="tab-superposition">
+      <div class="panel-toolbar">
+        <div class="toolbar-group">
+          <span class="toolbar-label">Sparsity Regime (S):</span>
+          <div id="regime-pills" class="pill-group" role="group" aria-label="Sparsity levels"></div>
+        </div>
+        <button id="btn-sweep-play" class="action-btn" type="button">▶ Play Phase Transition</button>
+      </div>
+
+      <div class="grid-two-asymmetric">
+        <div class="card card-viz">
+          <div class="card-head">
+            <div>
+              <h2>2D Bottleneck Feature Polytope (<span class="mono">m = 5 → d = 2</span>)</h2>
+              <p id="regime-label" class="card-desc">Loading geometry…</p>
+            </div>
+            <span id="regime-capacity-badge" class="badge-mono">D_avg = --</span>
+          </div>
+          <div class="svg-stage">
+            <svg id="svg-polytope" viewBox="0 0 460 400" role="img" aria-label="2D feature vectors in superposition"></svg>
+            <div id="polytope-tooltip" class="floating-tooltip hidden"></div>
+          </div>
+        </div>
+
+        <div class="stack-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Feature Interference Matrix <span class="mono">WᵀW</span></h3>
+                <p class="card-desc">Off-diagonal energy quantifies superposition cross-talk.</p>
+              </div>
+              <span id="regime-interf-badge" class="badge-mono">Interf = --</span>
+            </div>
+            <div id="gram-matrix-grid" class="gram-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Feature Dimensionality <span class="mono">Dᵢ = ‖Wᵢ‖² / Σⱼ (ŵᵢ·Wⱼ)²</span></h3>
+                <p class="card-desc">Dedicated axis = 1.0 · Square = 0.50 · Pentagon = 0.40</p>
+              </div>
+            </div>
+            <div id="dim-bars" class="dim-bars"></div>
+            <div id="regime-summary" class="insight-box"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SAE ARCHITECTURE PARETO LAB -->
+    <section id="panel-pareto" class="tab-panel" role="tabpanel" aria-labelledby="tab-pareto">
+      <div class="panel-toolbar">
+        <div class="toolbar-group">
+          <span class="toolbar-label">Architectures:</span>
+          <label class="toggle-chip chip-l1">
+            <input id="filter-l1" type="checkbox" checked /> L1-SAE (ReLU + L1)
+          </label>
+          <label class="toggle-chip chip-topk">
+            <input id="filter-topk" type="checkbox" checked /> TopK-SAE (Hard k-Sparse)
+          </label>
+          <label class="toggle-chip chip-jump">
+            <input id="filter-jumprelu" type="checkbox" checked /> JumpReLU-SAE (Learnable θ + STE)
+          </label>
+        </div>
+        <div class="toolbar-group">
+          <span id="pareto-true-l0" class="badge-mono">True L₀* = --</span>
+        </div>
+      </div>
+
+      <div class="grid-two-equal">
+        <div class="card card-viz">
+          <div class="card-head">
+            <div>
+              <h2>Sparsity (<span class="mono">L₀</span>) vs. Reconstruction (<span class="mono">FVE</span>)</h2>
+              <p class="card-desc">TopK and JumpReLU eliminate L1 activation shrinkage bias at low L₀.</p>
+            </div>
+          </div>
+          <div class="svg-stage">
+            <svg id="svg-pareto-fve" viewBox="0 0 540 340" role="img" aria-label="Pareto frontier L0 vs FVE"></svg>
+          </div>
+        </div>
+
+        <div class="card card-viz">
+          <div class="card-head">
+            <div>
+              <h2>Sparsity (<span class="mono">L₀</span>) vs. Monosemantic Recovery (<span class="mono">MMCS</span>)</h2>
+              <p class="card-desc">Optimal 1-to-1 Hungarian cosine recovery of all 24 superposed concepts.</p>
+            </div>
+          </div>
+          <div class="svg-stage">
+            <svg id="svg-pareto-mmcs" viewBox="0 0 540 340" role="img" aria-label="Pareto frontier L0 vs MMCS"></svg>
+          </div>
+        </div>
+      </div>
+
+      <div id="pareto-tooltip" class="floating-tooltip hidden"></div>
+
+      <div class="card mt-16">
+        <div class="card-head">
+          <div>
+            <h3>Full Pareto Benchmark Matrix (Click any row to spotlight)</h3>
+            <p id="pareto-spotlight-note" class="card-desc">Comparing 15 trained SAE checkpoints on held-out polysemantic residual activations (N = 2,048).</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Architecture</th>
+                <th>Config</th>
+                <th>L₀</th>
+                <th>FVE (R²)</th>
+                <th>Hungarian MMCS</th>
+                <th>Recovered (≥0.95)</th>
+                <th>Shrinkage Ratio</th>
+                <th>Dead Latents</th>
+                <th>Matched Purity</th>
+              </tr>
+            </thead>
+            <tbody id="pareto-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LIVE CAUSAL ACTIVATION STEERING PLAYGROUND -->
+    <section id="panel-steering" class="tab-panel" role="tabpanel" aria-labelledby="tab-steering">
+      <div class="steering-layout">
+        <!-- Left Sidebar: Unit Selection -->
+        <aside class="card steering-sidebar">
+          <div class="mode-switch" role="group" aria-label="Intervention basis">
+            <button id="mode-sae" class="mode-btn active" type="button">SAE Latents (24)</button>
+            <button id="mode-raw" class="mode-btn" type="button">Raw Neurons (8)</button>
+          </div>
+
+          <div id="behavior-filters" class="beh-filter-row"></div>
+          <div id="unit-list" class="unit-list" role="listbox" aria-label="Selectable neural units"></div>
+        </aside>
+
+        <!-- Right Main Bench: Live Steering Math -->
+        <div class="stack-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 id="selected-unit-title">Select a feature to steer</h2>
+                <p id="selected-unit-meta" class="card-desc">Live linear steering: h' = h + α · v, logits' = W_readout h' + b</p>
+              </div>
+              <span id="selected-unit-badge" class="badge-mono">Purity: --</span>
+            </div>
+
+            <div class="slider-panel">
+              <div class="slider-header">
+                <label for="steer-slider" class="toolbar-label">Steering Strength (<span class="mono">α</span>)</label>
+                <div class="slider-controls-right">
+                  <strong id="steer-alpha-val" class="alpha-readout">+3.0</strong>
+                  <button id="btn-reset-alpha" class="reset-alpha-btn" type="button" title="Reset steering strength to baseline (α = 0.0)">Reset α = 0</button>
+                </div>
+              </div>
+              <input id="steer-slider" type="range" min="-4.0" max="4.0" step="0.1" value="3.0" aria-label="Steering strength alpha from -4.0 to +4.0" />
+              <div class="preset-row">
+                <button class="preset-btn" type="button" data-alpha="-3.0">−3.0 Suppress</button>
+                <button class="preset-btn" type="button" data-alpha="0.0">0.0 Baseline</button>
+                <button class="preset-btn" type="button" data-alpha="1.5">+1.5 Mild</button>
+                <button class="preset-btn active" type="button" data-alpha="3.0">+3.0 Strong</button>
+                <button class="preset-btn" type="button" data-alpha="4.0">+4.0 Max</button>
+              </div>
+            </div>
+
+            <div class="mini-kpi-row">
+              <div class="mini-kpi">
+                <span>Target Logit Shift</span>
+                <strong id="steer-target-shift">--</strong>
+              </div>
+              <div class="mini-kpi">
+                <span>Off-Target Bleed (L₂)</span>
+                <strong id="steer-bleed">--</strong>
+              </div>
+              <div class="mini-kpi">
+                <span>Selectivity Ratio</span>
+                <strong id="steer-selectivity">--</strong>
+              </div>
+              <div class="mini-kpi">
+                <span>KL(p' ‖ p)</span>
+                <strong id="steer-kl">--</strong>
+              </div>
+            </div>
+
+            <div id="steering-bars" class="steering-bars"></div>
+          </div>
+
+          <div class="grid-two-equal">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>SAE Latent vs. Raw Polysemantic Neuron</h3>
+                  <p class="card-desc">Head-to-head collateral bleed at identical steering strength α.</p>
+                </div>
+              </div>
+              <div id="steering-comparison" class="comparison-body"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Monosemantic Purity Spectrum &amp; Zero-Ablation</h3>
+                  <p id="ablation-readout" class="card-desc">Causal necessity verified by residual-preserving zero-ablation.</p>
+                </div>
+              </div>
+              <svg id="purity-audit-svg" viewBox="0 0 480 205" role="img" aria-label="Raw neuron vs SAE latent purity chart"></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span><strong>mechinterp-sae-atlas</strong> · Pure-NumPy Research Engine &amp; Zero-Dependency Atlas</span>
+      <span>MIT License © 2026 Jiarui Liu (<span class="mono">JoyceLeo326</span>)</span>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
