@@ -78,6 +78,9 @@
       <button id="tab-steering" class="tab-btn" role="tab" aria-selected="false" data-tab="steering">
         <span class="tab-index">03</span> Live Causal Steering Playground
       </button>
+      <button id="tab-circuits" class="tab-btn" role="tab" aria-selected="false" data-tab="circuits">
+        <span class="tab-index">04</span> Feature Circuits &amp; Width Scaling
+      </button>
     </nav>
 
     <!-- TAB 1: SUPERPOSITION GEOMETRY EXPLORER -->
@@ -292,6 +295,90 @@
               </div>
               <svg id="purity-audit-svg" viewBox="0 0 480 205" role="img" aria-label="Raw neuron vs SAE latent purity chart"></svg>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: 2-LAYER FEATURE CIRCUITS & DICTIONARY-WIDTH SPLITTING -->
+    <section id="panel-circuits" class="tab-panel" role="tabpanel" aria-labelledby="tab-circuits">
+      <div class="panel-toolbar">
+        <div class="toolbar-group circuit-slider-wrap">
+          <label for="circuit-slider" class="toolbar-label">Circuit Edge Retention:</label>
+          <input id="circuit-slider" type="range" min="5" max="100" step="5" value="25" aria-label="Circuit edge retention percentage from 5% to 100%" />
+          <strong id="circuit-pct-val" class="badge-mono">Top 25%</strong>
+          <div class="preset-row circuit-presets">
+            <button class="circuit-preset-btn" type="button" data-pct="10">10%</button>
+            <button class="circuit-preset-btn" type="button" data-pct="15">15%</button>
+            <button class="circuit-preset-btn active" type="button" data-pct="25">25%</button>
+            <button class="circuit-preset-btn" type="button" data-pct="40">40%</button>
+            <button class="circuit-preset-btn" type="button" data-pct="100">100%</button>
+          </div>
+        </div>
+        <div class="toolbar-group">
+          <div id="circuit-beh-filters" class="beh-filter-row"></div>
+          <button id="btn-circuit-clear" class="reset-alpha-btn" type="button">Clear Focus</button>
+        </div>
+      </div>
+
+      <div class="mini-kpi-row">
+        <div class="mini-kpi">
+          <span>Retained Causal Edges</span>
+          <strong id="circuit-edges-kept">--</strong>
+        </div>
+        <div class="mini-kpi">
+          <span>Top-K Circuit Faithfulness (R²)</span>
+          <strong id="circuit-r2-topk" style="color:#2dd4bf">--</strong>
+        </div>
+        <div class="mini-kpi">
+          <span>Random-Edge Baseline (R²)</span>
+          <strong id="circuit-r2-random" style="color:#fb7185">--</strong>
+        </div>
+        <div class="mini-kpi">
+          <span>Path-Patching KL (nats)</span>
+          <strong id="circuit-kl-topk">--</strong>
+        </div>
+      </div>
+
+      <div class="card card-viz">
+        <div class="card-head">
+          <div>
+            <h2>2-Layer Causal Feature Circuit Graph (<span class="mono">L1 SAE → L2 SAE → Output Behaviors</span>)</h2>
+            <p class="card-desc">Click or hover any latent node or causal edge to trace its upstream and downstream Jacobian attribution pathway.</p>
+          </div>
+          <span id="circuit-net-badge" class="badge-mono">Net R² = --</span>
+        </div>
+        <div class="svg-stage">
+          <svg id="svg-circuit-graph" viewBox="0 0 980 490" role="img" aria-label="Interactive 3-column causal feature circuit graph"></svg>
+          <div id="circuit-tooltip" class="floating-tooltip hidden"></div>
+        </div>
+        <div id="circuit-inspector" class="insight-box">
+          Click any Layer-1 concept, Layer-2 compositional latent, Output Behavior, or causal edge to lock its full pathway.
+        </div>
+      </div>
+
+      <div class="grid-two-equal mt-16">
+        <div class="card card-viz">
+          <div class="card-head">
+            <div>
+              <h3>Causal Path-Patching Faithfulness Curve</h3>
+              <p class="card-desc">Mean-ablation patching: Top-K causal attribution edges vs. random-edge baseline (±1σ).</p>
+            </div>
+          </div>
+          <div class="svg-stage">
+            <svg id="svg-circuit-faithfulness" viewBox="0 0 540 310" role="img" aria-label="Circuit faithfulness R2 vs retained edge percentage"></svg>
+          </div>
+        </div>
+
+        <div class="card card-viz">
+          <div class="card-head">
+            <div>
+              <h3>Dictionary-Width Feature Splitting (<span class="mono">n = 16 → 72</span>)</h3>
+              <p class="card-desc">Undercomplete absorption below m = 24 vs. overcomplete feature splitting (cos ≥ 0.70) &amp; FVE scaling.</p>
+            </div>
+          </div>
+          <div class="svg-stage">
+            <svg id="svg-width-splitting" viewBox="0 0 540 310" role="img" aria-label="Dictionary width feature splitting and FVE scaling"></svg>
           </div>
         </div>
       </div>

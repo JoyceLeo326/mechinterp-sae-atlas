@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from .circuits import (
+    TwoLayerPolysemanticNet,
+    compute_causal_feature_circuit,
+    run_circuit_and_width_experiment,
+    run_width_splitting_sweep,
+)
 from .metrics import (
     causal_steering_intervention,
     dead_latent_fraction,
@@ -26,13 +32,17 @@ from .superposition import (
     ToySuperpositionModel,
 )
 
-__version__ = "0.1.0"
+__version__ = "2.0.0"
 
 __all__ = [
     "__version__",
     "AdamOptimizer",
     "ToySuperpositionModel",
     "PolysemanticResidualSimulator",
+    "TwoLayerPolysemanticNet",
+    "compute_causal_feature_circuit",
+    "run_width_splitting_sweep",
+    "run_circuit_and_width_experiment",
     "BaseSparseAutoencoder",
     "L1SparseAutoencoder",
     "TopKSparseAutoencoder",

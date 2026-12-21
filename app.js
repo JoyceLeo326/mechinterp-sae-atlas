@@ -29,6 +29,11 @@ const state = {
   selectedSaeIdx: 0,
   selectedRawIdx: 0,
   alpha: 3.0,
+  circuitPct: 25,
+  circuitBehFilter: "all",
+  circuitLockedNode: null,
+  circuitHoverNode: null,
+  circuitHoverEdge: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -93,6 +98,7 @@ function hideTooltip(el) {
 function hideAllTooltips() {
   hideTooltip($("polytope-tooltip"));
   hideTooltip($("pareto-tooltip"));
+  hideTooltip($("circuit-tooltip"));
 }
 
 /* =========================================================================
@@ -1070,6 +1076,603 @@ function renderPurityAuditSvg() {
 }
 
 /* =========================================================================
+ * Tab 4: 2-Layer Causal Feature Circuits & Dictionary-Width Splitting
+ * ========================================================================= */
+function interpolateCircuitMetrics(pct) {
+  const curve = state.data.experiment4_circuits_and_splitting.causal_circuit.faithfulness_curve;
+  if (!curve || curve.length === 0) return null;
+  if (pct <= curve[0].edge_pct) return curve[0];
+  if (pct >= curve[curve.length - 1].edge_pct) return curve[curve.length - 1];
+  for (let i = 0; i < curve.length - 1; i++) {
+    const a = curve[i];
+    const b = curve[i + 1];
+    if (pct >= a.edge_pct && pct <= b.edge_pct) {
+      const t = (pct - a.edge_pct) / Math.max(b.edge_pct - a.edge_pct, 1e-6);
+      const lerp = (u, v) => u + t * (v - u);
+      return {
+        edge_pct: pct,
+        n_edges_kept: Math.round(lerp(a.n_edges_kept, b.n_edges_kept)),
+        n_edges_total: a.n_edges_total,
+        topk_faithfulness_r2: lerp(a.topk_faithfulness_r2, b.topk_faithfulness_r2),
+        topk_kl_nats: lerp(a.topk_kl_nats, b.topk_kl_nats),
+        random_faithfulness_r2_mean: lerp(a.random_faithfulness_r2_mean, b.random_faithfulness_r2_mean),
+        random_faithfulness_r2_std: lerp(a.random_faithfulness_r2_std, b.random_faithfulness_r2_std),
+      };
+    }
+  }
+  return curve[curve.length - 1];
+}
+
+function initCircuitsTab() {
+  const exp4 = state.data.experiment4_circuits_and_splitting;
+  if (!exp4) return;
+  const rm = state.data.experiment3_steering_and_purity.readout_model;
+  const cs = exp4.causal_circuit.model_summary;
+  $("circuit-net-badge").textContent = `2-Layer MLP R² = ${cs.net_eval_r2.toFixed(4)} · L2-SAE FVE = ${cs.sae_l2_fve.toFixed(3)}`;
+
+  const slider = $("circuit-slider");
+  const setPct = (val) => {
+    const clamped = Math.max(5, Math.min(100, Math.round(val / 5) * 5));
+    state.circuitPct = clamped;
+    slider.value = String(clamped);
+    document.querySelectorAll(".circuit-preset-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.pct) === clamped);
+    });
+    renderCircuits();
+  };
+
+  slider.addEventListener("input", () => setPct(parseFloat(slider.value)));
+  document.querySelectorAll(".circuit-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setPct(Number(btn.dataset.pct)));
+  });
+
+  const behBox = $("circuit-beh-filters");
+  behBox.innerHTML = "";
+  const mkChip = (label, val) => {
+    const c = document.createElement("button");
+    c.type = "button";
+    c.className = `beh-chip${val === state.circuitBehFilter ? " active" : ""}`;
+    c.dataset.behVal = val;
+    c.textContent = label;
+    c.addEventListener("click", () => {
+      state.circuitBehFilter = val;
+      state.circuitLockedNode = val === "all" ? null : `OUT_${val}`;
+      behBox.querySelectorAll(".beh-chip").forEach((el) => {
+        el.classList.toggle("active", el.dataset.behVal === state.circuitBehFilter);
+      });
+      renderCircuits();
+    });
+    return c;
+  };
+  behBox.appendChild(mkChip("All", "all"));
+  rm.behavior_names.forEach((bName, idx) => {
+    behBox.appendChild(mkChip(bName.split(" ")[0], String(idx)));
+  });
+
+  $("btn-circuit-clear").addEventListener("click", () => {
+    state.circuitLockedNode = null;
+    state.circuitHoverNode = null;
+    state.circuitHoverEdge = null;
+    state.circuitBehFilter = "all";
+    behBox.querySelectorAll(".beh-chip").forEach((el) => {
+      el.classList.toggle("active", el.dataset.behVal === "all");
+    });
+    renderCircuits();
+  });
+
+  ["svg-circuit-graph", "svg-circuit-faithfulness", "svg-width-splitting"].forEach((id) => {
+    $(id).addEventListener("mouseleave", () => hideTooltip($("circuit-tooltip")));
+  });
+
+  renderCircuits();
+}
+
+function getPathwayHighlight(visibleEdges, focusNodeId, focusEdgeKey) {
+  if (!focusNodeId && !focusEdgeKey) return null;
+  const activeNodes = new Set();
+  const activeEdges = new Set();
+
+  if (focusEdgeKey) {
+    const edge = visibleEdges.find((e) => `${e.source}->${e.target}` === focusEdgeKey);
+    if (!edge) return null;
+    activeEdges.add(focusEdgeKey);
+    activeNodes.add(edge.source);
+    activeNodes.add(edge.target);
+    // Trace upstream if L2->OUT or downstream if L1->L2
+    if (edge.edge_type === "l2_to_out") {
+      visibleEdges.forEach((e) => {
+        if (e.target === edge.source) {
+          activeEdges.add(`${e.source}->${e.target}`);
+          activeNodes.add(e.source);
+        }
+      });
+    } else {
+      visibleEdges.forEach((e) => {
+        if (e.source === edge.target) {
+          activeEdges.add(`${e.source}->${e.target}`);
+          activeNodes.add(e.target);
+        }
+      });
+    }
+    return { activeNodes, activeEdges };
+  }
+
+  activeNodes.add(focusNodeId);
+  if (focusNodeId.startsWith("L1_")) {
+    const mid = new Set();
+    visibleEdges.forEach((e) => {
+      if (e.source === focusNodeId) {
+        activeEdges.add(`${e.source}->${e.target}`);
+        activeNodes.add(e.target);
+        mid.add(e.target);
+      }
+    });
+    visibleEdges.forEach((e) => {
+      if (mid.has(e.source)) {
+        activeEdges.add(`${e.source}->${e.target}`);
+        activeNodes.add(e.target);
+      }
+    });
+  } else if (focusNodeId.startsWith("L2_")) {
+    visibleEdges.forEach((e) => {
+      if (e.target === focusNodeId || e.source === focusNodeId) {
+        activeEdges.add(`${e.source}->${e.target}`);
+        activeNodes.add(e.source);
+        activeNodes.add(e.target);
+      }
+    });
+  } else if (focusNodeId.startsWith("OUT_")) {
+    const mid = new Set();
+    visibleEdges.forEach((e) => {
+      if (e.target === focusNodeId) {
+        activeEdges.add(`${e.source}->${e.target}`);
+        activeNodes.add(e.source);
+        mid.add(e.source);
+      }
+    });
+    visibleEdges.forEach((e) => {
+      if (mid.has(e.target)) {
+        activeEdges.add(`${e.source}->${e.target}`);
+        activeNodes.add(e.source);
+      }
+    });
+  }
+  return { activeNodes, activeEdges };
+}
+
+function renderCircuitGraph() {
+  const exp4 = state.data.experiment4_circuits_and_splitting;
+  const graph = exp4.causal_circuit.graph;
+  const svg = $("svg-circuit-graph");
+  const tooltip = $("circuit-tooltip");
+  svg.innerHTML = "";
+
+  const W = 980;
+  const H = 490;
+  const colX = { l1: 175, l2: 500, out: 810 };
+  const topPad = 48;
+  const botPad = 24;
+  const usableH = H - topPad - botPad;
+
+  // Column Headers
+  [
+    [colX.l1, "LAYER 1 SAE LATENTS (Atomic Concepts)"],
+    [colX.l2, "LAYER 2 SAE LATENTS (Compositional)"],
+    [colX.out, "OUTPUT BEHAVIORS"],
+  ].forEach(([cx, title]) => {
+    svg.appendChild(
+      svgEl(
+        "text",
+        {
+          x: cx,
+          y: 24,
+          fill: "#94a3b8",
+          "font-size": 10.5,
+          "font-weight": "700",
+          "font-family": "monospace",
+          "text-anchor": "middle",
+          "letter-spacing": "0.06em",
+        },
+        title
+      )
+    );
+  });
+
+  // Compute node coordinates
+  const pos = {};
+  const nodeMap = {};
+  const placeColumn = (nodes, x, w, h) => {
+    const step = usableH / Math.max(nodes.length, 1);
+    nodes.forEach((nd, i) => {
+      const y = topPad + step * (i + 0.5);
+      pos[nd.id] = { x, y, w, h };
+      nodeMap[nd.id] = nd;
+    });
+  };
+  placeColumn(graph.l1_nodes, colX.l1, 186, 26);
+  placeColumn(graph.l2_nodes, colX.l2, 162, 26);
+  placeColumn(graph.out_nodes, colX.out, 174, 46);
+
+  // Filter edges by slider percentile
+  const visibleEdges = graph.edges.filter((e) => e.rank_pct <= state.circuitPct + 1e-6);
+  const maxScore = Math.max(0.01, ...graph.edges.map((e) => e.attribution_score));
+
+  const edgeEls = [];
+  const nodeEls = [];
+
+  const applyHighlight = (focusNodeId, focusEdgeKey) => {
+    const hl = getPathwayHighlight(visibleEdges, focusNodeId, focusEdgeKey);
+    edgeEls.forEach(({ el, key, baseW, baseOp, normMag }) => {
+      const isHl = !hl || hl.activeEdges.has(key);
+      const op = hl ? (isHl ? Math.min(0.96, 0.48 + normMag * 0.48) : 0.05) : baseOp;
+      el.setAttribute("stroke-opacity", op.toFixed(2));
+      el.setAttribute("stroke-width", (hl && isHl ? baseW + 0.8 : baseW).toFixed(2));
+    });
+    nodeEls.forEach(({ el, id }) => {
+      const isHl = !hl || hl.activeNodes.has(id);
+      el.setAttribute("opacity", isHl ? "1" : "0.22");
+    });
+  };
+
+  // Draw edges first (smooth cubic Beziers)
+  const edgeLayer = svgEl("g");
+  visibleEdges.forEach((edge) => {
+    const p1 = pos[edge.source];
+    const p2 = pos[edge.target];
+    if (!p1 || !p2) return;
+
+    const key = `${edge.source}->${edge.target}`;
+    const x1 = p1.x + p1.w / 2;
+    const y1 = p1.y;
+    const x2 = p2.x - p2.w / 2;
+    const y2 = p2.y;
+    const midX = (x1 + x2) / 2;
+
+    const normMag = Math.min(1, edge.attribution_score / maxScore);
+    const baseW = 1.2 + normMag * 4.4;
+    const col = edge.signed_weight >= 0 ? "#2dd4bf" : "#fb7185";
+    const baseOp = Math.min(0.75, 0.18 + normMag * 0.57);
+
+    const path = svgEl("path", {
+      d: `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`,
+      fill: "none",
+      stroke: col,
+      "stroke-width": baseW.toFixed(2),
+      "stroke-opacity": baseOp.toFixed(2),
+      class: "circuit-edge",
+    });
+
+    const srcNd = nodeMap[edge.source];
+    const tgtNd = nodeMap[edge.target];
+    const tipHtml = `
+      <strong>Causal Edge #${edge.rank} (Top ${edge.rank_pct.toFixed(1)}%)</strong>
+      <div class="tt-row"><span>Source</span><span>${srcNd.label}</span></div>
+      <div class="tt-row"><span>Target</span><span>${tgtNd.label}</span></div>
+      <div class="tt-row"><span>Signed Attribution</span><span>${fmtSigned(edge.signed_weight, 4)}</span></div>
+      <div class="tt-row"><span>Causal Leverage</span><span>${edge.attribution_score.toFixed(4)}</span></div>
+    `;
+    path.addEventListener("mouseenter", (ev) => {
+      state.circuitHoverEdge = key;
+      showTooltip(tooltip, tipHtml, ev);
+      applyHighlight(null, key);
+      updateCircuitInspector(null, edge, visibleEdges, nodeMap);
+    });
+    path.addEventListener("mousemove", (ev) => showTooltip(tooltip, tipHtml, ev));
+    path.addEventListener("mouseleave", () => {
+      state.circuitHoverEdge = null;
+      hideTooltip(tooltip);
+      applyHighlight(state.circuitLockedNode, null);
+      updateCircuitInspector(state.circuitLockedNode, null, visibleEdges, nodeMap);
+    });
+    edgeLayer.appendChild(path);
+    edgeEls.push({ el: path, key, baseW, baseOp, normMag });
+  });
+  svg.appendChild(edgeLayer);
+
+  // Draw nodes on top
+  const nodeLayer = svgEl("g");
+  const allNodes = [...graph.l1_nodes, ...graph.l2_nodes, ...graph.out_nodes];
+  allNodes.forEach((nd) => {
+    const p = pos[nd.id];
+    const isLocked = state.circuitLockedNode === nd.id;
+
+    const grp = svgEl("g", {
+      class: "circuit-node",
+      opacity: "1",
+    });
+
+    grp.appendChild(
+      svgEl("rect", {
+        x: p.x - p.w / 2,
+        y: p.y - p.h / 2,
+        width: p.w,
+        height: p.h,
+        rx: nd.layer === 3 ? 9 : 6,
+        fill: isLocked ? "rgba(30, 41, 59, 0.98)" : "rgba(15, 23, 42, 0.94)",
+        stroke: isLocked ? "#f8fafc" : nd.color,
+        "stroke-width": isLocked ? 2.2 : nd.layer === 3 ? 1.8 : 1.2,
+      })
+    );
+
+    grp.appendChild(
+      svgEl("circle", {
+        cx: p.x - p.w / 2 + 11,
+        cy: p.y,
+        r: nd.layer === 3 ? 4.5 : 3.5,
+        fill: nd.color,
+      })
+    );
+
+    grp.appendChild(
+      svgEl(
+        "text",
+        {
+          x: p.x - p.w / 2 + 21,
+          y: p.y + (nd.layer === 3 ? 4 : 3.5),
+          fill: "#f1f5f9",
+          "font-size": nd.layer === 3 ? 11.5 : 10,
+          "font-weight": nd.layer === 3 ? "700" : "600",
+          "font-family": "monospace",
+        },
+        nd.label
+      )
+    );
+
+    let tipHtml = `<strong>${nd.label}</strong>`;
+    if (nd.layer === 1) {
+      tipHtml += `
+        <div class="tt-row"><span>Layer / Latent</span><span>L1 · z_${nd.latent_idx}</span></div>
+        <div class="tt-row"><span>Behavior Group</span><span>${nd.behavior_name}</span></div>
+        <div class="tt-row"><span>Monosemantic Purity</span><span>${nd.purity.toFixed(3)}</span></div>
+        <div class="tt-row"><span>Fire Rate</span><span>${(nd.fire_rate * 100).toFixed(1)}%</span></div>
+      `;
+    } else if (nd.layer === 2) {
+      tipHtml += `
+        <div class="tt-row"><span>Layer / Latent</span><span>L2 · z_${nd.latent_idx}</span></div>
+        <div class="tt-row"><span>Dominant Behavior</span><span>${nd.behavior_name}</span></div>
+        <div class="tt-row"><span>Behavior Purity</span><span>${nd.behavior_purity.toFixed(3)}</span></div>
+        <div class="tt-row"><span>Fire Rate</span><span>${(nd.fire_rate * 100).toFixed(1)}%</span></div>
+      `;
+    } else {
+      tipHtml += `<div class="tt-row"><span>Output Logit</span><span>Behavior #${nd.behavior_idx}</span></div>`;
+    }
+
+    grp.addEventListener("mouseenter", (ev) => {
+      showTooltip(tooltip, tipHtml, ev);
+      if (!state.circuitLockedNode) {
+        state.circuitHoverNode = nd.id;
+        applyHighlight(nd.id, null);
+        updateCircuitInspector(nd.id, null, visibleEdges, nodeMap);
+      }
+    });
+    grp.addEventListener("mousemove", (ev) => showTooltip(tooltip, tipHtml, ev));
+    grp.addEventListener("mouseleave", () => {
+      hideTooltip(tooltip);
+      if (!state.circuitLockedNode) {
+        state.circuitHoverNode = null;
+        applyHighlight(null, null);
+        updateCircuitInspector(null, null, visibleEdges, nodeMap);
+      }
+    });
+    grp.addEventListener("click", () => {
+      state.circuitLockedNode = state.circuitLockedNode === nd.id ? null : nd.id;
+      state.circuitHoverNode = null;
+      renderCircuits();
+    });
+    nodeLayer.appendChild(grp);
+    nodeEls.push({ el: grp, id: nd.id });
+  });
+  svg.appendChild(nodeLayer);
+
+  applyHighlight(state.circuitLockedNode, null);
+  updateCircuitInspector(state.circuitLockedNode, null, visibleEdges, nodeMap);
+}
+
+function updateCircuitInspector(nodeId, edge, visibleEdges, nodeMap) {
+  const box = $("circuit-inspector");
+  if (edge) {
+    const s = nodeMap[edge.source];
+    const t = nodeMap[edge.target];
+    box.innerHTML = `<strong>Edge #${edge.rank}:</strong> <span class="mono">${s.label} → ${t.label}</span> · Signed attribution <strong>${fmtSigned(edge.signed_weight, 4)}</strong> · Causal leverage <strong>${edge.attribution_score.toFixed(4)}</strong> (Top ${edge.rank_pct.toFixed(1)}% of graph edges).`;
+    return;
+  }
+  if (nodeId && nodeMap[nodeId]) {
+    const nd = nodeMap[nodeId];
+    const incoming = visibleEdges.filter((e) => e.target === nodeId);
+    const outgoing = visibleEdges.filter((e) => e.source === nodeId);
+    box.innerHTML = `<strong>Focused Node:</strong> <span class="mono">${nd.label}</span> (Layer ${nd.layer}) · <strong>${incoming.length}</strong> active upstream edges, <strong>${outgoing.length}</strong> active downstream edges at Top ${state.circuitPct}% retention. Click again or press "Clear Focus" to show all pathways.`;
+    return;
+  }
+  box.textContent = `Showing ${visibleEdges.length} top-ranked graph edges (Top ${state.circuitPct}%). Click any Layer-1 concept, Layer-2 latent, or Output Behavior to lock its full upstream/downstream causal circuit.`;
+}
+
+function renderCircuitFaithfulnessSvg() {
+  const curve = state.data.experiment4_circuits_and_splitting.causal_circuit.faithfulness_curve;
+  const svg = $("svg-circuit-faithfulness");
+  const tooltip = $("circuit-tooltip");
+  svg.innerHTML = "";
+
+  const pad = { left: 52, right: 18, top: 20, bottom: 40 };
+  const W = 540;
+  const H = 310;
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  const sx = (pct) => pad.left + (pct / 100) * plotW;
+  const sy = (r2) => pad.top + plotH - (Math.max(0, Math.min(1.04, r2)) / 1.04) * plotH;
+
+  [0.0, 0.25, 0.5, 0.75, 1.0].forEach((tick) => {
+    const py = sy(tick);
+    svg.appendChild(svgEl("line", { x1: pad.left, y1: py, x2: W - pad.right, y2: py, stroke: "rgba(148,163,184,0.12)", "stroke-dasharray": "3 3" }));
+    svg.appendChild(svgEl("text", { x: pad.left - 8, y: py + 3.5, fill: "#94a3b8", "font-size": 10, "font-family": "monospace", "text-anchor": "end" }, tick.toFixed(2)));
+  });
+  [0, 20, 40, 60, 80, 100].forEach((tick) => {
+    const px = sx(tick);
+    svg.appendChild(svgEl("line", { x1: px, y1: pad.top, x2: px, y2: H - pad.bottom, stroke: "rgba(148,163,184,0.09)", "stroke-dasharray": "3 3" }));
+    svg.appendChild(svgEl("text", { x: px, y: H - pad.bottom + 15, fill: "#94a3b8", "font-size": 10, "font-family": "monospace", "text-anchor": "middle" }, `${tick}%`));
+  });
+
+  svg.appendChild(svgEl("line", { x1: pad.left, y1: H - pad.bottom, x2: W - pad.right, y2: H - pad.bottom, stroke: "rgba(148,163,184,0.35)" }));
+  svg.appendChild(svgEl("line", { x1: pad.left, y1: pad.top, x2: pad.left, y2: H - pad.bottom, stroke: "rgba(148,163,184,0.35)" }));
+  svg.appendChild(svgEl("text", { x: pad.left + plotW / 2, y: H - 7, fill: "#cbd5e1", "font-size": 11, "text-anchor": "middle" }, "Retained Circuit Edges (%)"));
+  svg.appendChild(
+    svgEl("text", { x: 14, y: pad.top + plotH / 2, fill: "#cbd5e1", "font-size": 11, "text-anchor": "middle", transform: `rotate(-90 14 ${pad.top + plotH / 2})` }, "Faithfulness R²")
+  );
+
+  // Shaded gain polygon between Top-K and Random
+  const polyTop = curve.map((p) => `${sx(p.edge_pct).toFixed(1)},${sy(p.topk_faithfulness_r2).toFixed(1)}`);
+  const polyBot = [...curve].reverse().map((p) => `${sx(p.edge_pct).toFixed(1)},${sy(p.random_faithfulness_r2_mean).toFixed(1)}`);
+  svg.appendChild(svgEl("polygon", { points: [...polyTop, ...polyBot].join(" "), fill: "rgba(45, 212, 191, 0.12)" }));
+
+  // Random baseline line
+  const randD = curve.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(p.edge_pct).toFixed(1)} ${sy(p.random_faithfulness_r2_mean).toFixed(1)}`).join(" ");
+  svg.appendChild(svgEl("path", { d: randD, fill: "none", stroke: "#fb7185", "stroke-width": 2.0, "stroke-dasharray": "5 4" }));
+
+  // Top-K circuit line
+  const topD = curve.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(p.edge_pct).toFixed(1)} ${sy(p.topk_faithfulness_r2).toFixed(1)}`).join(" ");
+  svg.appendChild(svgEl("path", { d: topD, fill: "none", stroke: "#2dd4bf", "stroke-width": 2.5 }));
+
+  // Live crosshair synced to slider
+  const cx = sx(state.circuitPct);
+  svg.appendChild(svgEl("line", { x1: cx, y1: pad.top, x2: cx, y2: H - pad.bottom, stroke: "#fbbf24", "stroke-width": 1.4, "stroke-dasharray": "3 3" }));
+
+  curve.forEach((p) => {
+    const px = sx(p.edge_pct);
+    const pyTop = sy(p.topk_faithfulness_r2);
+    const pyRnd = sy(p.random_faithfulness_r2_mean);
+    const tipHtml = `
+      <strong>Retained Top ${p.edge_pct}% (${p.n_edges_kept}/${p.n_edges_total} edges)</strong>
+      <div class="tt-row"><span>Top-K Circuit R²</span><span style="color:#2dd4bf">${p.topk_faithfulness_r2.toFixed(4)}</span></div>
+      <div class="tt-row"><span>Random Baseline R²</span><span style="color:#fb7185">${p.random_faithfulness_r2_mean.toFixed(4)} ± ${p.random_faithfulness_r2_std.toFixed(3)}</span></div>
+      <div class="tt-row"><span>Top-K KL (nats)</span><span>${p.topk_kl_nats.toFixed(4)}</span></div>
+    `;
+    const dotTop = svgEl("circle", { cx: px, cy: pyTop, r: 4.8, fill: "#2dd4bf", stroke: "#070b14", "stroke-width": 1.5, style: "cursor:pointer;" });
+    dotTop.addEventListener("mouseenter", (e) => showTooltip(tooltip, tipHtml, e));
+    dotTop.addEventListener("mousemove", (e) => showTooltip(tooltip, tipHtml, e));
+    dotTop.addEventListener("mouseleave", () => hideTooltip(tooltip));
+    svg.appendChild(dotTop);
+    svg.appendChild(svgEl("circle", { cx: px, cy: pyRnd, r: 3.6, fill: "#fb7185", stroke: "#070b14", "stroke-width": 1.2 }));
+  });
+
+  // Compact inline legend
+  svg.appendChild(svgEl("rect", { x: W - 210, y: H - 90, width: 186, height: 42, rx: 6, fill: "rgba(7,11,20,0.88)", stroke: "rgba(148,163,184,0.22)" }));
+  svg.appendChild(svgEl("line", { x1: W - 198, y1: H - 74, x2: W - 178, y2: H - 74, stroke: "#2dd4bf", "stroke-width": 2.4 }));
+  svg.appendChild(svgEl("text", { x: W - 172, y: H - 70, fill: "#e2e8f0", "font-size": 10, "font-family": "monospace" }, "Top-K Causal Circuit"));
+  svg.appendChild(svgEl("line", { x1: W - 198, y1: H - 57, x2: W - 178, y2: H - 57, stroke: "#fb7185", "stroke-width": 2.0, "stroke-dasharray": "4 3" }));
+  svg.appendChild(svgEl("text", { x: W - 172, y: H - 53, fill: "#cbd5e1", "font-size": 10, "font-family": "monospace" }, "Random-Edge Baseline"));
+}
+
+function renderWidthSplittingSvg() {
+  const ws = state.data.experiment4_circuits_and_splitting.width_splitting;
+  const pts = ws.points;
+  const svg = $("svg-width-splitting");
+  const tooltip = $("circuit-tooltip");
+  svg.innerHTML = "";
+
+  const pad = { left: 46, right: 48, top: 38, bottom: 42 };
+  const W = 540;
+  const H = 310;
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  const maxSplit = Math.max(12, ...pts.map((p) => p.total_split_latents)) * 1.3;
+  const sx = (i) => pad.left + ((i + 0.5) / pts.length) * plotW;
+  const sySplit = (v) => pad.top + plotH - (v / maxSplit) * plotH;
+  const syMetric = (v) => pad.top + plotH - ((v - 0.7) / 0.34) * plotH;
+
+  // Compact horizontal top legend bar (zero overlap with m=24 line or data curves)
+  svg.appendChild(svgEl("rect", { x: pad.left, y: 6, width: plotW, height: 22, rx: 6, fill: "rgba(7,11,20,0.88)", stroke: "rgba(148,163,184,0.22)" }));
+  svg.appendChild(svgEl("rect", { x: pad.left + 12, y: 13, width: 12, height: 8, rx: 2, fill: "rgba(99,102,241,0.5)", stroke: "#818cf8" }));
+  svg.appendChild(svgEl("text", { x: pad.left + 30, y: 20, fill: "#e2e8f0", "font-size": 9.5, "font-family": "monospace" }, "Split Latents (+)"));
+  svg.appendChild(svgEl("line", { x1: pad.left + 168, y1: 17, x2: pad.left + 184, y2: 17, stroke: "#38bdf8", "stroke-width": 2.2 }));
+  svg.appendChild(svgEl("text", { x: pad.left + 190, y: 20, fill: "#7dd3fc", "font-size": 9.5, "font-family": "monospace" }, "FVE (R²)"));
+  svg.appendChild(svgEl("line", { x1: pad.left + 276, y1: 17, x2: pad.left + 292, y2: 17, stroke: "#2dd4bf", "stroke-width": 2.2 }));
+  svg.appendChild(svgEl("text", { x: pad.left + 298, y: 20, fill: "#5eead4", "font-size": 9.5, "font-family": "monospace" }, "Hungarian MMCS"));
+
+  [0.75, 0.85, 0.95, 1.0].forEach((tick) => {
+    const py = syMetric(tick);
+    svg.appendChild(svgEl("line", { x1: pad.left, y1: py, x2: W - pad.right, y2: py, stroke: "rgba(148,163,184,0.11)", "stroke-dasharray": "3 3" }));
+    svg.appendChild(svgEl("text", { x: W - pad.right + 6, y: py + 3.5, fill: "#2dd4bf", "font-size": 9.8, "font-family": "monospace" }, tick.toFixed(2)));
+  });
+
+  [0, 4, 8, 12].forEach((tick) => {
+    if (tick > maxSplit) return;
+    const py = sySplit(tick);
+    svg.appendChild(svgEl("text", { x: pad.left - 8, y: py + 3.5, fill: "#a5b4fc", "font-size": 9.8, "font-family": "monospace", "text-anchor": "end" }, `+${tick}`));
+  });
+
+  svg.appendChild(svgEl("line", { x1: pad.left, y1: H - pad.bottom, x2: W - pad.right, y2: H - pad.bottom, stroke: "rgba(148,163,184,0.35)" }));
+  svg.appendChild(svgEl("text", { x: pad.left + plotW / 2, y: H - 7, fill: "#cbd5e1", "font-size": 11, "text-anchor": "middle" }, "SAE Dictionary Width (n_latents, TopK k = 2)"));
+
+  // Vertical reference at m = 24
+  const idx24 = pts.findIndex((p) => p.n_latents === ws.n_true_concepts);
+  if (idx24 >= 0) {
+    const rx = sx(idx24);
+    svg.appendChild(svgEl("line", { x1: rx, y1: pad.top, x2: rx, y2: H - pad.bottom, stroke: "#fbbf24", "stroke-width": 1.3, "stroke-dasharray": "4 4" }));
+    svg.appendChild(svgEl("text", { x: rx + 6, y: pad.top + 13, fill: "#fbbf24", "font-size": 9.8, "font-weight": "700", "font-family": "monospace" }, `m=${ws.n_true_concepts} (true)`));
+  }
+
+  // Bars for excess split latents
+  const barW = 44;
+  pts.forEach((p, i) => {
+    const cx = sx(i);
+    const y = sySplit(p.total_split_latents);
+    const h = H - pad.bottom - y;
+    const tipHtml = `
+      <strong>Width n = ${p.n_latents} (${p.expansion_ratio.toFixed(1)}× d_in)</strong>
+      <div class="tt-row"><span>FVE (R²)</span><span style="color:#38bdf8">${p.fve.toFixed(4)}</span></div>
+      <div class="tt-row"><span>Hungarian MMCS</span><span style="color:#2dd4bf">${p.hungarian_mmcs.toFixed(4)}</span></div>
+      <div class="tt-row"><span>Recovered ≥ 0.95</span><span>${p.recovered_above_95}/24</span></div>
+      <div class="tt-row"><span>Split Latents (cos≥0.70)</span><span style="color:#a5b4fc">+${p.total_split_latents} (${p.split_concepts_count} concepts)</span></div>
+      <div class="tt-row"><span>Active Utilization</span><span>${p.utilization_pct.toFixed(1)}%</span></div>
+    `;
+    const rect = svgEl("rect", {
+      x: cx - barW / 2,
+      y,
+      width: barW,
+      height: Math.max(2, h),
+      rx: 4,
+      fill: "rgba(99, 102, 241, 0.34)",
+      stroke: "#818cf8",
+      "stroke-width": 1.2,
+      style: "cursor:pointer;",
+    });
+    rect.addEventListener("mouseenter", (e) => showTooltip(tooltip, tipHtml, e));
+    rect.addEventListener("mousemove", (e) => showTooltip(tooltip, tipHtml, e));
+    rect.addEventListener("mouseleave", () => hideTooltip(tooltip));
+    svg.appendChild(rect);
+    svg.appendChild(svgEl("text", { x: cx, y: H - pad.bottom + 15, fill: "#cbd5e1", "font-size": 10, "font-family": "monospace", "text-anchor": "middle" }, `n=${p.n_latents}`));
+  });
+
+  // Lines for FVE & MMCS
+  const fveD = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(i).toFixed(1)} ${syMetric(p.fve).toFixed(1)}`).join(" ");
+  const mmcsD = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(i).toFixed(1)} ${syMetric(p.hungarian_mmcs).toFixed(1)}`).join(" ");
+  svg.appendChild(svgEl("path", { d: fveD, fill: "none", stroke: "#38bdf8", "stroke-width": 2.2 }));
+  svg.appendChild(svgEl("path", { d: mmcsD, fill: "none", stroke: "#2dd4bf", "stroke-width": 2.2 }));
+
+  pts.forEach((p, i) => {
+    const cx = sx(i);
+    svg.appendChild(svgEl("circle", { cx, cy: syMetric(p.fve), r: 4.3, fill: "#38bdf8", stroke: "#070b14", "stroke-width": 1.3 }));
+    svg.appendChild(svgEl("circle", { cx, cy: syMetric(p.hungarian_mmcs), r: 4.5, fill: "#2dd4bf", stroke: "#070b14", "stroke-width": 1.3 }));
+  });
+}
+
+function renderCircuits() {
+  const m = interpolateCircuitMetrics(state.circuitPct);
+  $("circuit-pct-val").textContent = `Top ${state.circuitPct}%`;
+  if (m) {
+    $("circuit-edges-kept").textContent = `${m.n_edges_kept} / ${m.n_edges_total} (${state.circuitPct}%)`;
+    $("circuit-r2-topk").textContent = m.topk_faithfulness_r2.toFixed(4);
+    const delta = m.topk_faithfulness_r2 - m.random_faithfulness_r2_mean;
+    $("circuit-r2-random").textContent = `${m.random_faithfulness_r2_mean.toFixed(4)} (${fmtSigned(delta, 2)} gap)`;
+    $("circuit-kl-topk").textContent = `${m.topk_kl_nats.toFixed(4)} nats`;
+  }
+  renderCircuitGraph();
+  renderCircuitFaithfulnessSvg();
+  renderWidthSplittingSvg();
+}
+
+/* =========================================================================
  * Tab Navigation & Bootstrapping
  * ========================================================================= */
 function initTabs() {
@@ -1105,6 +1708,7 @@ async function boot() {
     initSuperpositionTab();
     initParetoTab();
     initSteeringTab();
+    initCircuitsTab();
   } catch (err) {
     const banner = $("load-error");
     banner.textContent =

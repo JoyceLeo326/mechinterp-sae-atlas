@@ -9,6 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
+from saelab.circuits import (
+    TwoLayerPolysemanticNet,
+    compute_causal_feature_circuit,
+    run_width_splitting_sweep,
+)
 from saelab.cli import main as cli_main
 from saelab.metrics import (
     activation_shrinkage_ratio,
@@ -321,6 +326,139 @@ class TestMetricsAndCausalSteering(unittest.TestCase):
         self.assertLess(float(np.mean(drops)), -0.25)
 
 
+class TestCircuitsAndWidthSplitting(unittest.TestCase):
+    """Tests for v2.0 2-layer causal feature circuits, path patching, and width splitting."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.sim = PolysemanticResidualSimulator(sparsity=0.92, behavior_alignment=0.56, seed=42)
+        cls.train_ds = cls.sim.sample(4096, seed=101)
+        cls.eval_ds = cls.sim.sample(1024, seed=202)
+        cls.net = TwoLayerPolysemanticNet(d_in=8, d_mlp=16, n_outputs=4, seed=77)
+        cls.y_train = cls.net.build_compositional_targets(cls.train_ds.y_behavior)
+        cls.y_eval = cls.net.build_compositional_targets(cls.eval_ds.y_behavior)
+        cls.net.fit(cls.train_ds.h, cls.y_train, steps=700, batch_size=256, lr=8e-3, seed=78)
+
+        cls.sae_l1 = TopKSparseAutoencoder(d_in=8, n_latents=48, k=2, seed=79)
+        cls.sae_l1.fit(cls.train_ds.h, steps=1000, batch_size=256, lr=7e-3, resample_steps=(300, 650))
+
+        _, h2_train = cls.net.forward(cls.train_ds.h)
+        cls.sae_l2 = TopKSparseAutoencoder(d_in=8, n_latents=32, k=2, seed=80)
+        cls.sae_l2.fit(h2_train, steps=1000, batch_size=256, lr=7e-3, resample_steps=(300, 650))
+
+        cls.circuit = compute_causal_feature_circuit(
+            net=cls.net,
+            sae_l1=cls.sae_l1,
+            sae_l2=cls.sae_l2,
+            sim=cls.sim,
+            eval_ds=cls.eval_ds,
+            seed=42,
+        )
+
+    def test_two_layer_net_exact_analytical_gradient_check(self) -> None:
+        net = TwoLayerPolysemanticNet(d_in=6, d_mlp=10, n_outputs=4, seed=13)
+        rng = np.random.default_rng(13)
+        h = rng.normal(0.0, 1.0, size=(10, 6))
+        y = rng.normal(0.0, 1.0, size=(10, 4))
+        _, grads = net.loss_and_grads(h, y, weight_decay=1e-3)
+
+        eps = 1e-6
+        for name, arr in net.params_dict().items():
+            num = np.zeros_like(arr)
+            it = np.nditer(arr, flags=["multi_index"], op_flags=["readwrite"])
+            while not it.finished:
+                idx = it.multi_index
+                orig = float(arr[idx])
+                arr[idx] = orig + eps
+                lp, _ = net.loss_and_grads(h, y, weight_decay=1e-3)
+                arr[idx] = orig - eps
+                lm, _ = net.loss_and_grads(h, y, weight_decay=1e-3)
+                arr[idx] = orig
+                num[idx] = (lp - lm) / (2.0 * eps)
+                it.iternext()
+            err = float(np.max(np.abs(grads[name] - num)))
+            self.assertLess(err, 1e-5, f"TwoLayerNet gradcheck failed on {name}: {err}")
+
+    def test_two_layer_net_jacobian_matches_finite_differences(self) -> None:
+        h_probe = self.eval_ds.h[:8].copy()
+        J_ana = self.net.local_jacobian_l2_wrt_l1(h_probe)
+        self.assertEqual(J_ana.shape, (8, 8, 8))
+
+        eps = 1e-6
+        J_num = np.zeros_like(J_ana)
+        for col in range(8):
+            h_p = h_probe.copy()
+            h_m = h_probe.copy()
+            h_p[:, col] += eps
+            h_m[:, col] -= eps
+            _, h2_p = self.net.forward(h_p)
+            _, h2_m = self.net.forward(h_m)
+            J_num[:, :, col] = (h2_p - h2_m) / (2.0 * eps)
+
+        max_err = float(np.max(np.abs(J_ana - J_num)))
+        self.assertLess(max_err, 1e-5)
+
+    def test_two_layer_net_fits_compositional_targets(self) -> None:
+        logits, _ = self.net.forward(self.eval_ds.h)
+        r2 = fraction_variance_explained(self.y_eval, logits)
+        self.assertGreater(r2, 0.95)
+
+    def test_causal_circuit_full_edges_exact_faithfulness_parity(self) -> None:
+        curve = self.circuit["faithfulness_curve"]
+        full_pt = curve[-1]
+        self.assertAlmostEqual(float(full_pt["edge_fraction"]), 1.0, places=4)
+        self.assertGreaterEqual(float(full_pt["topk_faithfulness_r2"]), 0.9999)
+        self.assertLessEqual(float(full_pt["topk_kl_nats"]), 1e-4)
+
+    def test_causal_circuit_sparse_topk_strictly_beats_random_edges(self) -> None:
+        curve = self.circuit["faithfulness_curve"]
+        for target_pct in (15.0, 25.0):
+            pt = next(p for p in curve if abs(float(p["edge_pct"]) - target_pct) < 1e-3)
+            self.assertGreater(
+                float(pt["topk_faithfulness_r2"]),
+                float(pt["random_faithfulness_r2_mean"]) + 0.30,
+            )
+            self.assertLess(
+                float(pt["topk_kl_nats"]),
+                float(pt["random_kl_nats_mean"]),
+            )
+
+    def test_width_splitting_sweep_fve_and_splitting_scaling(self) -> None:
+        ws = run_width_splitting_sweep(
+            sim=self.sim,
+            train_ds=self.train_ds,
+            eval_ds=self.eval_ds,
+            widths=(16, 24, 48, 72),
+            k=2,
+            steps=900,
+            seed=42,
+        )
+        pts = ws["points"]
+        self.assertEqual([p["n_latents"] for p in pts], [16, 24, 48, 72])
+        self.assertGreater(float(pts[-1]["fve"]), float(pts[0]["fve"]))
+        self.assertGreater(float(pts[-1]["hungarian_mmcs"]), 0.95)
+        self.assertGreaterEqual(int(pts[-1]["total_split_latents"]), int(pts[1]["total_split_latents"]))
+
+    def test_causal_circuit_graph_structure_and_rank_ordering(self) -> None:
+        graph = self.circuit["graph"]
+        node_ids = {
+            nd["id"]
+            for col in ("l1_nodes", "l2_nodes", "out_nodes")
+            for nd in graph[col]
+        }
+        edges = graph["edges"]
+        self.assertGreater(len(edges), 20)
+        for idx, edge in enumerate(edges):
+            self.assertIn(edge["source"], node_ids)
+            self.assertIn(edge["target"], node_ids)
+            self.assertEqual(edge["rank"], idx + 1)
+            if idx > 0:
+                self.assertGreaterEqual(
+                    float(edges[idx - 1]["attribution_score"]),
+                    float(edge["attribution_score"]),
+                )
+
+
 class TestExportsCLIAndWebExplorer(unittest.TestCase):
     """Integrity checks for generated JSON telemetry, PNG figures, CLI, and web DOM."""
 
@@ -344,11 +482,19 @@ class TestExportsCLIAndWebExplorer(unittest.TestCase):
             norm = float(np.linalg.norm(lat["steering_vector"]))
             self.assertAlmostEqual(norm, 1.0, places=4)
 
+        self.assertIn("experiment4_circuits_and_splitting", data)
+        exp4 = data["experiment4_circuits_and_splitting"]
+        self.assertEqual(len(exp4["causal_circuit"]["faithfulness_curve"]), 8)
+        self.assertEqual(len(exp4["width_splitting"]["points"]), 5)
+        self.assertGreater(len(exp4["causal_circuit"]["graph"]["edges"]), 40)
+        self.assertEqual(len(exp4["causal_circuit"]["graph"]["out_nodes"]), 4)
+
     def test_figures_exist_and_valid_png(self) -> None:
         expected = [
             "fig1_superposition_polytopes.png",
             "fig2_sae_pareto_frontier.png",
             "fig3_purity_and_steering.png",
+            "fig4_circuits_and_splitting.png",
         ]
         for fname in expected:
             p = REPO_ROOT / "figures" / fname
@@ -369,6 +515,26 @@ class TestExportsCLIAndWebExplorer(unittest.TestCase):
         js_ids = set(re.findall(r'\$\("([^"]+)"\)', js))
         missing = js_ids - html_ids
         self.assertEqual(missing, set(), f"DOM IDs referenced in app.js but missing in index.html: {missing}")
+
+    def test_readme_strict_github_mathjax_syntax(self) -> None:
+        md = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        # Strip fenced code blocks (including ```math) before checking inline $ syntax
+        stripped = re.sub(r"```[\s\S]*?```", "", md)
+        self.assertNotIn("$$", stripped, "Use fenced ```math blocks instead of bare $$ in README.md")
+        # Remove valid GitHub $`...`$ inline math spans and ensure zero stray $ signs remain
+        without_inline = re.sub(r"\$`[^`\n]+`\$", "", stripped)
+        self.assertNotIn("$", without_inline, "Found un-backticked $ math outside $`...`$ in README.md")
+        self.assertIn("```math", md)
+        self.assertIn("fig4_circuits_and_splitting.png", md)
+
+    def test_ci_workflow_and_citation_cff_exist(self) -> None:
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        cff = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
+        self.assertIn("unittest discover", ci_yml)
+        self.assertIn("saelab gradcheck", ci_yml)
+        self.assertIn("node --check app.js", ci_yml)
+        self.assertIn("cff-version: 1.2.0", cff)
+        self.assertIn("Jiarui", cff)
 
 
 if __name__ == "__main__":

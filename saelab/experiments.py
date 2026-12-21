@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from .circuits import run_circuit_and_width_experiment
 from .metrics import (
     activation_shrinkage_ratio,
     causal_steering_intervention,
@@ -532,19 +533,32 @@ def run_full_suite(
     export_web: bool = True,
     seed: int = 42,
 ) -> Dict[str, object]:
-    """Execute all 3 experiments, export JSON telemetry, and return the full payload."""
+    """Execute all 4 experiments, export JSON telemetry, and return the full payload."""
     root = Path.cwd() if output_dir is None else Path(output_dir)
     t0 = time.perf_counter()
 
     exp1 = run_superposition_sweep(seed=seed)
     exp2, sim, eval_ds, trained_models = run_sae_pareto_benchmark(seed=seed)
     exp3 = run_purity_and_steering_audit(exp2, sim, eval_ds, trained_models, steer_alpha=3.0)
+
+    champion_id = str(exp3["champion_run_id"])
+    champion_sae = trained_models[champion_id]
+    train_ds = sim.sample(8192, seed=seed + 101)
+    exp4 = run_circuit_and_width_experiment(
+        sim=sim,
+        train_ds=train_ds,
+        eval_ds=eval_ds,
+        sae_l1=champion_sae,
+        seed=seed,
+    )
+
     gradchecks = run_gradcheck_suite(seed=seed + 7)
     elapsed = round(time.perf_counter() - t0, 2)
 
     payload: Dict[str, object] = {
         "meta": {
             "project": "mechinterp-sae-atlas",
+            "version": "2.0.0",
             "author": "Jiarui Liu",
             "seed": seed,
             "runtime_seconds": elapsed,
@@ -554,6 +568,7 @@ def run_full_suite(
         "experiment1_superposition": exp1,
         "experiment2_sae_pareto": exp2,
         "experiment3_steering_and_purity": exp3,
+        "experiment4_circuits_and_splitting": exp4,
     }
 
     results_dir = root / "results"

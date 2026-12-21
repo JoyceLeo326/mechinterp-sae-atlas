@@ -720,9 +720,54 @@ html, body {
 .preset-btn:focus-visible,
 .reset-alpha-btn:focus-visible,
 .regime-pill:focus-visible,
-.action-btn:focus-visible {
+.action-btn:focus-visible,
+.circuit-preset-btn:focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;
+}
+
+/* Tab 4: Feature Circuits Controls */
+.circuit-slider-wrap {
+  gap: 10px;
+}
+
+#circuit-slider {
+  width: 170px;
+  accent-color: #2dd4bf;
+  cursor: pointer;
+}
+
+.circuit-presets {
+  margin-top: 0;
+}
+
+.circuit-preset-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(30, 41, 59, 0.75);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.circuit-preset-btn:hover,
+.circuit-preset-btn.active {
+  border-color: var(--teal);
+  color: #f8fafc;
+  background: rgba(45, 212, 191, 0.18);
+}
+
+.circuit-node {
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.circuit-edge {
+  cursor: pointer;
+  transition: opacity 0.14s ease, stroke-width 0.14s ease;
 }
 
 .alpha-readout {

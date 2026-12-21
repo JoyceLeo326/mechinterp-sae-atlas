@@ -10,7 +10,7 @@ authors:
 repository-code: "https://github.com/JoyceLeo326/mechinterp-sae-atlas"
 url: "https://joyceleo326.github.io/mechinterp-sae-atlas/"
 license: "MIT"
-version: "0.1.0"
+version: "2.0.0"
 date-released: "2026-12-21"
 keywords:
   - mechanistic-interpretability

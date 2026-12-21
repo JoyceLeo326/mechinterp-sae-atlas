@@ -452,11 +452,230 @@ def plot_purity_and_steering(payload: Dict[str, object], save_path: Path) -> Pat
     return save_path
 
 
+def plot_circuits_and_splitting(payload: Dict[str, object], save_path: Path) -> Path:
+    """Figure 4: 2-Layer Causal Feature Circuit Faithfulness & Dictionary-Width Splitting."""
+    exp4: Dict[str, object] = payload["experiment4_circuits_and_splitting"]  # type: ignore[assignment]
+    circuit: Dict[str, object] = exp4["causal_circuit"]  # type: ignore[assignment]
+    curve: List[Dict[str, object]] = circuit["faithfulness_curve"]  # type: ignore[assignment]
+    csum: Dict[str, object] = circuit["model_summary"]  # type: ignore[assignment]
+
+    width_exp: Dict[str, object] = exp4["width_splitting"]  # type: ignore[assignment]
+    w_pts: List[Dict[str, object]] = width_exp["points"]  # type: ignore[assignment]
+    n_true = int(width_exp["n_true_concepts"])
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.4, 5.4), dpi=300)
+    fig.patch.set_facecolor("#ffffff")
+
+    # Left panel: Circuit Path-Patching Faithfulness (Top-K Sparse Circuit vs Random Edges)
+    ax1.set_facecolor("#f8fafc")
+    ax1.grid(True, alpha=0.65, zorder=1)
+
+    pcts = np.array([float(p["edge_pct"]) for p in curve])
+    r2_top = np.array([float(p["topk_faithfulness_r2"]) for p in curve])
+    r2_rnd = np.array([float(p["random_faithfulness_r2_mean"]) for p in curve])
+    r2_rnd_std = np.array([float(p["random_faithfulness_r2_std"]) for p in curve])
+    kl_top = np.array([float(p["topk_kl_nats"]) for p in curve])
+
+    ax1.fill_between(
+        pcts,
+        r2_rnd,
+        r2_top,
+        color="#0d9488",
+        alpha=0.10,
+        zorder=2,
+    )
+    ax1.fill_between(
+        pcts,
+        np.clip(r2_rnd - r2_rnd_std, -0.05, 1.05),
+        np.clip(r2_rnd + r2_rnd_std, -0.05, 1.05),
+        color="#e11d48",
+        alpha=0.14,
+        zorder=2,
+    )
+    ax1.plot(
+        pcts,
+        r2_top,
+        color="#0d9488",
+        lw=2.5,
+        marker="s",
+        markersize=7.0,
+        markeredgecolor="white",
+        markeredgewidth=0.9,
+        label="Top-K Causal Attribution Circuit",
+        zorder=4,
+    )
+    ax1.plot(
+        pcts,
+        r2_rnd,
+        color="#e11d48",
+        lw=2.1,
+        ls="--",
+        marker="o",
+        markersize=6.2,
+        markeredgecolor="white",
+        markeredgewidth=0.8,
+        label="Random-Edge Ablation Baseline (±1σ)",
+        zorder=3,
+    )
+
+    # Annotate sparse sweet spot at 25% edges
+    idx_25 = int(np.argmin(np.abs(pcts - 25.0)))
+    gap_25 = r2_top[idx_25] - r2_rnd[idx_25]
+    ax1.annotate(
+        f"Top 25% edges:\n$R^2 = {r2_top[idx_25]:.3f}$ (KL = {kl_top[idx_25]:.3f})\n+{gap_25:.2f} over random",
+        xy=(pcts[idx_25], r2_top[idx_25]),
+        xytext=(31.0, 0.67),
+        fontsize=8.5,
+        fontweight="bold",
+        color="#0f766e",
+        bbox=dict(boxstyle="round,pad=0.38", fc="#ccfbf1", ec="#0d9488", lw=1.0),
+        arrowprops=dict(arrowstyle="->", color="#0f766e", lw=1.4, connectionstyle="arc3,rad=0.14"),
+        zorder=6,
+    )
+
+    ax1.set_xlim(0.0, 105.0)
+    ax1.set_ylim(-0.04, 1.06)
+    ax1.set_xlabel("Retained Circuit Edges (% of Active Attribution Graph)", fontweight="bold", color="#1e293b")
+    ax1.set_ylabel("Path-Patching Faithfulness ($R^2$ vs. Full Model)", fontweight="bold", color="#1e293b")
+    ax1.set_title(
+        f"2-Layer Causal Circuit Path Patching ({csum['n_active_circuit_edges']} Active Edges)",
+        fontsize=11.0,
+        fontweight="bold",
+        color="#0f172a",
+        pad=10,
+    )
+    ax1.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#cbd5e1", fontsize=8.5)
+
+    # Right panel: Dictionary-Width Feature Splitting & FVE/MMCS Scaling (n = 16..72)
+    ax2.set_facecolor("#f8fafc")
+    ax2.grid(True, axis="y", alpha=0.60, zorder=1)
+
+    widths = [int(p["n_latents"]) for p in w_pts]
+    x_pos = np.arange(len(widths))
+    split_latents = [int(p["total_split_latents"]) for p in w_pts]
+    split_concepts = [int(p["split_concepts_count"]) for p in w_pts]
+    fves = [float(p["fve"]) for p in w_pts]
+    mmcs_vals = [float(p["hungarian_mmcs"]) for p in w_pts]
+
+    bars = ax2.bar(
+        x_pos,
+        split_latents,
+        width=0.52,
+        color="#6366f1",
+        alpha=0.28,
+        edgecolor="#4f46e5",
+        linewidth=1.2,
+        label="Excess Split Latents ($\\cos \\geq 0.70$ to parent)",
+        zorder=2,
+    )
+    for bar, s_lat, s_con in zip(bars, split_latents, split_concepts):
+        ax2.text(
+            bar.get_x() + bar.get_width() / 2.0,
+            bar.get_height() + 0.45,
+            f"+{s_lat}\n({s_con}c)",
+            ha="center",
+            va="bottom",
+            fontsize=7.8,
+            fontweight="bold",
+            color="#3730a3",
+            bbox=dict(boxstyle="round,pad=0.12", fc="#f8fafc", ec="none", alpha=0.88),
+            zorder=4,
+        )
+
+    # Vertical dashed marker at exact concept count n = m = 24
+    if n_true in widths:
+        true_pos = widths.index(n_true)
+        ax2.axvline(true_pos, color="#d97706", ls=":", lw=1.6, zorder=3)
+        ax2.text(
+            true_pos - 0.10,
+            11.8,
+            f"True $m={n_true}$",
+            ha="right",
+            fontsize=8.3,
+            fontweight="bold",
+            color="#b45309",
+        )
+
+    ax2.set_xticks(x_pos)
+    ax2.set_xticklabels([f"n={w}\n({w/8:.1f}×d)" for w in widths], fontsize=8.8)
+    ax2.set_ylim(0, max(split_latents + [12]) * 1.56)
+    ax2.set_xlabel("SAE Dictionary Width ($n_{\\mathrm{latents}}$, TopK $k=2$)", fontweight="bold", color="#1e293b")
+    ax2.set_ylabel("Excess Split Latents (Bars)", fontweight="bold", color="#4338ca")
+
+    ax2_r = ax2.twinx()
+    ax2_r.spines["top"].set_visible(False)
+    ax2_r.spines["right"].set_color("#334155")
+    ax2_r.plot(
+        x_pos,
+        fves,
+        color="#2563eb",
+        lw=2.3,
+        marker="s",
+        markersize=6.8,
+        markeredgecolor="white",
+        markeredgewidth=0.9,
+        label="FVE ($R^2$)",
+        zorder=5,
+    )
+    ax2_r.plot(
+        x_pos,
+        mmcs_vals,
+        color="#0d9488",
+        lw=2.3,
+        marker="^",
+        markersize=7.2,
+        markeredgecolor="white",
+        markeredgewidth=0.9,
+        label="Hungarian MMCS",
+        zorder=5,
+    )
+    ax2_r.set_ylim(0.58, 1.075)
+    ax2_r.set_ylabel("FVE ($R^2$) & Hungarian MMCS (Lines)", fontweight="bold", color="#0f766e")
+
+    # Combined clean legend in clear upper-left whitespace
+    handles1, labels1 = ax2.get_legend_handles_labels()
+    handles2, labels2 = ax2_r.get_legend_handles_labels()
+    ax2.legend(
+        handles1 + handles2,
+        labels1 + labels2,
+        loc="upper left",
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cbd5e1",
+        fontsize=7.9,
+    )
+    ax2.set_title(
+        "Dictionary-Width Scaling: Feature Splitting vs. Recovery",
+        fontsize=11.0,
+        fontweight="bold",
+        color="#0f172a",
+        pad=10,
+    )
+
+    fig.suptitle(
+        "2-Layer Causal Feature Circuits & Dictionary-Width Feature Splitting ($m=24 \\to d=8$)",
+        fontsize=13.5,
+        fontweight="bold",
+        color="#0f172a",
+        y=1.01,
+    )
+    plt.tight_layout()
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(save_path, dpi=300, bbox_inches="tight", facecolor="#ffffff")
+    plt.close(fig)
+    return save_path
+
+
 def generate_all_figures(payload: Dict[str, object], figures_dir: Path) -> List[Path]:
-    """Render all 3 publication-grade 300-DPI PNG figures."""
+    """Render all 4 publication-grade 300-DPI PNG figures."""
     figures_dir.mkdir(parents=True, exist_ok=True)
-    return [
+    figs = [
         plot_superposition_polytopes(payload, figures_dir / "fig1_superposition_polytopes.png"),
         plot_sae_pareto_frontier(payload, figures_dir / "fig2_sae_pareto_frontier.png"),
         plot_purity_and_steering(payload, figures_dir / "fig3_purity_and_steering.png"),
     ]
+    if "experiment4_circuits_and_splitting" in payload:
+        figs.append(
+            plot_circuits_and_splitting(payload, figures_dir / "fig4_circuits_and_splitting.png")
+        )
+    return figs

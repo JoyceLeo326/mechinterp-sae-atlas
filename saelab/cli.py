@@ -71,6 +71,26 @@ def _cmd_run(args: argparse.Namespace) -> int:
     )
     print(f"  Zero-Ablation Mean Target Logit Drop: {s['mean_zero_ablation_target_drop']:+.4f}")
 
+    if "experiment4_circuits_and_splitting" in payload:
+        exp4 = payload["experiment4_circuits_and_splitting"]
+        cs = exp4["causal_circuit"]["model_summary"]
+        print(
+            f"\n[Experiment 4A: 2-Layer Causal Feature Circuit (net R2={cs['net_eval_r2']:.4f}, "
+            f"L2-SAE FVE={cs['sae_l2_fve']:.4f}, active edges={cs['n_active_circuit_edges']})]"
+        )
+        print(
+            f"  Top 15% edges: R2={cs['faithfulness_r2_at_15pct']:.4f} vs Random={cs['random_r2_at_15pct']:.4f} | "
+            f"Top 25% edges: R2={cs['faithfulness_r2_at_25pct']:.4f} vs Random={cs['random_r2_at_25pct']:.4f} "
+            f"(KL={cs['kl_at_25pct']:.4f}) | 100% edges: R2={cs['faithfulness_r2_at_100pct']:.4f}"
+        )
+        print("\n[Experiment 4B: Dictionary-Width Feature Splitting Sweep (n in 16..72)]")
+        for pt in exp4["width_splitting"]["points"]:
+            print(
+                f"  n={pt['n_latents']:2d} | FVE={pt['fve']:.4f} | MMCS={pt['hungarian_mmcs']:.4f} "
+                f"| >=0.95: {pt['recovered_above_95']:2d}/24 | split_concepts={pt['split_concepts_count']:2d} "
+                f"| split_latents=+{pt['total_split_latents']:2d} | util={pt['utilization_pct']:5.1f}%"
+            )
+
     if args.plots:
         figs = generate_all_figures(payload, root / "figures")
         print("\nGenerated 300-DPI figures:")
@@ -91,7 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_gc.add_argument("--seed", type=int, default=7, help="Random seed for gradient check")
     p_gc.set_defaults(func=_cmd_gradcheck)
 
-    p_run = sub.add_parser("run", help="Run all 3 experiments, export telemetry, and optionally render figures")
+    p_run = sub.add_parser("run", help="Run all 4 experiments, export telemetry, and optionally render figures")
     p_run.add_argument("--seed", type=int, default=42, help="Global random seed")
     p_run.add_argument("--output-dir", type=str, default=".", help="Repository root for outputs")
     p_run.add_argument("--plots", action="store_true", help="Render 300-DPI figures in figures/")
