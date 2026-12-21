@@ -96,9 +96,9 @@ Differentiated via smooth Gaussian kernel $K_\varepsilon(u) = \frac{1}{\varepsil
 
 ### 3. Monosemanticity Purity, MMCS & Causal Activation Steering (`saelab/metrics.py`)
 
-- **Hungarian MMCS:** Optimal 1-to-1 linear-sum assignment alignment $\frac{1}{m}\sum_{i=1}^m \lvert \hat{w}_{\text{true}, i}^T \hat{w}_{\text{dec}, \pi(i)} \rvert$.
-- **Monosemanticity Purity:** Dominant concept share of total squared correlation $\text{Purity}_j = \max_i r_{j,i}^2 / \sum_{k=1}^m r_{j,k}^2 \in [1/m, 1]$.
-- **Causal Steering & Zero-Ablation:** Clamping $h' = h + \alpha W_{\text{dec}}[:, j]$ evaluates target behavioral shift $\Delta \ell_{\text{target}}$, off-target collateral bleed $\lVert \Delta \ell_{\neq \text{target}} \rVert_2$, selectivity ratio $\lvert \Delta \ell_{\text{target}} \rvert / \lVert \Delta \ell_{\neq \text{target}} \rVert_2$, and $\mathrm{KL}(p' \Vert p)$; residual-preserving zero-ablation $h_{\text{abl}} = h - z_j W_{\text{dec}}[:, j]$ verifies causal necessity on active samples.
+- **Hungarian MMCS:** Optimal 1-to-1 linear-sum assignment alignment $`\frac{1}{m}\sum_{i=1}^m \lvert \hat{w}_{\text{true}, i}^T \hat{w}_{\text{dec}, \pi(i)} \rvert`$.
+- **Monosemanticity Purity:** Dominant concept share of total squared correlation $`\text{Purity}_j = \max_i r_{j,i}^2 / \sum_{k=1}^m r_{j,k}^2 \in [1/m, 1]`$.
+- **Causal Steering & Zero-Ablation:** Clamping $`h' = h + \alpha W_{\text{dec}}[:, j]`$ evaluates target behavioral shift $`\Delta \ell_{\text{target}}`$, off-target collateral bleed $`\lVert \Delta \ell_{\neq \text{target}} \rVert_2`$, selectivity ratio $`\lvert \Delta \ell_{\text{target}} \rvert / \lVert \Delta \ell_{\neq \text{target}} \rVert_2`$, and $`\mathrm{KL}(p' \Vert p)`$; residual-preserving zero-ablation $`h_{\text{abl}} = h - z_j W_{\text{dec}}[:, j]`$ verifies causal necessity on active samples.
 
 ---
 
